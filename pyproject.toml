@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "action-approval-gate"
+version = "0.1.0"
+description = "A Python approval gate for single-use human review of payments, deletions, and emails."
+requires-python = ">=3.12"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/vais-hnav/action-approval-gate"
+
+[tool.setuptools]
+packages = ["approval_gate"]
+
+[tool.ruff]
+line-length = 96
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
