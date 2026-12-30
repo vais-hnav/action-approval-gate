@@ -43,3 +43,11 @@ The [independent calculation](tests/test_histories.py) picked the first valid vo
 [Phase 4b](https://github.com/vais-hnav/action-approval-gate/commit/1d6738831e81b6390e431b65330468de1494dc70) · 34 tests passed and seven mutations were detected on each version. Ruff flagged a long string in the negative controls. Splitting it preserved the results and cleared lint.
 
 A fresh public clone reproduced the suite counts at all five implementation commits above. Running the new timing tests against the phase 3 code also exposed an expired decision that the original gate accepted. Both runtimes failed the same three comparisons.
+
+## 6. Run from a clone, a source archive and a wheel
+
+The first source archive contained the test modules but omitted the test package marker and the mutation runner. Discovery found zero tests and the negative controls could not start. The [manifest](MANIFEST.in) now includes both files and all four documents. After unpacking the rebuilt archive, 34 tests passed and the runner detected all seven mistakes on both runtimes.
+
+The [documented commands](README.md#run-the-experiment) worked from a fresh public clone. The scripted output matched line for line. Changing only the deletion decision changed the record count from one to zero. The [library example](HOW_IT_WORKS.md#use-the-library) and its withdrawal variant also ran against the installed package outside the checkout. The wheel passed all 34 tests in each clean environment. A separate install from the public clone with `python3 -m pip install .` ran the offline demo successfully.
+
+[Phase 5](https://github.com/vais-hnav/action-approval-gate/commit/f94af393574d08be87f9b8844ba0943f1142d407) · Python 3.12.14 with SQLite 3.53.1 and Python 3.13.17 with SQLite 3.50.4 on macOS. Ruff 0.17.8 passed lint and formatting. The sequence diagram parsed with Mermaid. Local links, heading anchors and public references resolved. No external email or payment service was involved.
