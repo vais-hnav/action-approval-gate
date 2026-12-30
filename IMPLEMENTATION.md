@@ -25,3 +25,11 @@ The [terminal demo](approval_gate/demo.py) compares the ledger after the same th
 In the interactive run, approving the payment and message while denying deletion left one row in each of the three tables. Closing input at the first prompt stopped before any decision.
 
 [Phase 3](https://github.com/vais-hnav/action-approval-gate/commit/ae7c1b1575d5d9f9cccc97e7a6b7105d3eeabea1) · 22 tests passed on each version. Ruff and the wheel build passed.
+
+## 4. Catch a deadline crossed during validation
+
+The first version read the clock just after acquiring the writer lock. The [timing test](tests/test_timing.py) started two milliseconds before expiry and advanced the clock during the reviewer lookup. At the deadline and a millisecond later, the old gate invoked the handler and committed one payment in each case. Both comparisons failed on both runtimes.
+
+The final clock sample now follows the permission lookups and action decoding. Each of those two cases produced zero calls and zero rows. The control one millisecond before expiry stayed at one call and one row. The deadline governs admission. Once admitted, a transaction can finish later.
+
+[Phase 4a](https://github.com/vais-hnav/action-approval-gate/commit/11c4d347912706b1e08815445a8a2ab0cb2d3d45) · 25 tests passed on each version. Ruff passed.
