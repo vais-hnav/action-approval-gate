@@ -12,6 +12,8 @@ dist/
 *.db
 *.db-*
 .env*
+!/.env.example
+/local/
 *.pem
 *.key
 .DS_Store

@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import Action, Blocked, Delete, Email, Gate, Payment, Principal, Review, sandbox
+from ._model import ModelError, complete
 
 SAM = Principal("oak", "sam")
 JO = Principal("oak", "jo")
@@ -55,9 +56,31 @@ def _authorize(gate: Gate) -> None:
         gate.set_grant(JO, "review", kind, True)
 
 
-def interactive(gate: Gate, db: sqlite3.Connection) -> None:
-    record = sandbox.put_record(db, "oak", "42", "Draft invoice")
-    for key, action in (("invoice-71", PAYMENT), ("draft", record), ("notice", MAIL)):
+def _proposal() -> Payment:
+    raw = complete(
+        "Extract a proposed payment for fictional invoice 71. Account north-mill, "
+        "EUR 125.00. Return only a JSON array with two items: the account ID "
+        "as a string and the amount in euro cents as an integer. No markdown.",
+        allow_hosted=True,
+    )
+    try:
+        fields = json.loads(raw)
+        if not isinstance(fields, list) or len(fields) != 2:
+            raise ValueError
+        proposal = Payment(*fields)
+    except (ValueError, TypeError, RecursionError):
+        raise ModelError("Invalid payment proposal. Nothing submitted.") from None
+    if proposal != PAYMENT:
+        raise ModelError("Proposal differs from invoice 71. Nothing submitted.")
+    return proposal
+
+
+def interactive(gate: Gate, db: sqlite3.Connection, *, proposal: Payment | None = None) -> None:
+    requests: list[tuple[str, Action]] = [("invoice-71", proposal or PAYMENT)]
+    if proposal is None:
+        record = sandbox.put_record(db, "oak", "42", "Draft invoice")
+        requests.extend([("draft", record), ("notice", MAIL)])
+    for key, action in requests:
         rid = gate.propose(SAM, key, action)
         seen = gate.review(JO, rid)
         print("\n" + preview(seen))
@@ -163,20 +186,30 @@ def experiment(gate: Gate, db: sqlite3.Connection, path: Path) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--interactive", action="store_true", help="review three requests as Jo"
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--interactive", action="store_true", help="review three requests as Jo")
+    mode.add_argument(
+        "--live", action="store_true", help="review one model-proposed fictional payment as Jo"
     )
     args = parser.parse_args()
-    print("Offline simulation | temporary SQLite data only")
+    proposal = None
+    if args.live:
+        print("Model proposal for fictional invoice 71 | temporary SQLite data only")
+        try:
+            proposal = _proposal()
+        except ModelError as error:
+            parser.exit(1, f"{error}\n")
+    else:
+        print("Offline simulation | temporary SQLite data only")
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "desk.sqlite"
         with closing(sqlite3.connect(path, autocommit=True)) as db:
             sandbox.install(db)
             with Gate(path, handler=sandbox.apply) as gate:
                 _authorize(gate)
-                if args.interactive:
-                    interactive(gate, db)
+                if args.interactive or args.live:
+                    interactive(gate, db, proposal=proposal)
                 else:
                     experiment(gate, db, path)
 

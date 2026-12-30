@@ -168,6 +168,13 @@ class Gate:
         if not row["created_ms"] <= now < row["expires_ms"]:
             raise Blocked("outside approval window")
 
+    def require_request(self, who: Principal, kind: str) -> None:
+        """Check authority before a potentially remote extraction. Propose checks again."""
+        _identity(who)
+        if kind not in KINDS:
+            raise ValueError("unknown action kind")
+        self._require(who, "request", kind)
+
     def propose(self, who: Principal, key: str, action: Action) -> str:
         """A retry returns the original ID without extending or reopening it."""
         kind, payload = encode(action)
