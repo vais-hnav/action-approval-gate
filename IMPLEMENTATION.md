@@ -9,3 +9,11 @@ Each test count below is for the full suite at that point, run separately with P
 The [sandbox](approval_gate/sandbox.py) has no uniqueness constraint on the ledger's request ID. That makes duplicate calls visible. With one invoice key, [the direct test](tests/test_actions.py) recorded EUR 125.00 to South Mill and two more payments of EUR 125.00 to North Mill. It also checked the mailbox contents and confirmed that replacing record 42 allocates a different revision.
 
 [Phase 1](https://github.com/vais-hnav/action-approval-gate/commit/a235b9524e64becc334dd1eb875c43362ae771a6) · 6 tests passed on each version. Ruff lint and formatting passed.
+
+## 2. Make the decision and the effect agree
+
+The [gate](approval_gate/gate.py) takes a SQLite writer lock before checking the request. Eight workers with separate connections raced one approval. One reached the handler and seven received the completed-retry result. A second connection saw one payment.
+
+A separate [failure test](tests/test_gate.py) stopped the final event insert after the handler had written a payment. The payment disappeared on rollback, the request remained approved, and a retry committed one payment. This is why the handler must keep every change in the supplied transaction.
+
+[Phase 2](https://github.com/vais-hnav/action-approval-gate/commit/a75eb3b874d98c354171d3405516a321ceb08908) · 17 tests passed on each version. Ruff lint and formatting passed.
