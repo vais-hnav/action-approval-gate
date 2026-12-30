@@ -21,7 +21,7 @@ class Principal:
     organization: str
     user: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         identifier(self.organization)
         identifier(self.user)
 
@@ -33,7 +33,7 @@ class Payment:
     payee: str
     eur_cents: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         identifier(self.payee)
         _positive(self.eur_cents)
 
@@ -43,7 +43,7 @@ class Delete:
     record: str
     revision: int
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         identifier(self.record)
         _positive(self.revision)
 
@@ -56,7 +56,7 @@ class Email:
     subject: str
     body: str
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if type(self.recipient) is not str or not re.fullmatch(
             r"[a-zA-Z0-9_.+-]{1,64}@[a-zA-Z0-9.-]{1,128}", self.recipient
         ):
@@ -72,7 +72,7 @@ class Email:
 
 
 type Action = Payment | Delete | Email
-KINDS = {"payment": Payment, "delete": Delete, "email": Email}
+KINDS: dict[str, type[Action]] = {"payment": Payment, "delete": Delete, "email": Email}
 
 
 def encode(action: Action) -> tuple[str, str]:

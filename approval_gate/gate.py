@@ -47,7 +47,7 @@ class Gate:
 
     def __init__(
         self,
-        path: str | PathLike,
+        path: str | PathLike[str],
         *,
         handler: Handler,
         ttl_seconds: int = 300,
@@ -75,7 +75,7 @@ class Gate:
     def __enter__(self) -> Self:
         return self
 
-    def __exit__(self, *exc_info) -> None:
+    def __exit__(self, *exc_info: object) -> None:
         self.close()
 
     def _now(self) -> int:
@@ -155,7 +155,7 @@ class Gate:
 
     def _load(self, who: Principal, rid: str) -> sqlite3.Row:
         _identity(who)
-        row = self._db.execute(
+        row: sqlite3.Row | None = self._db.execute(
             "SELECT * FROM requests WHERE organization=? AND id=?",
             (who.organization, identifier(rid)),
         ).fetchone()
@@ -181,7 +181,7 @@ class Gate:
             if row is not None:
                 if (kind, payload) != (row["kind"], row["payload"]):
                     raise Blocked("retry key conflict")
-                return row["id"]
+                return identifier(row["id"])
             rid = uuid4().hex
             now = self._now()
             write_one(
