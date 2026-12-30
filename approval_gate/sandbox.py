@@ -2,6 +2,7 @@
 
 import sqlite3
 
+from ._schema import write_one
 from .actions import Action, Delete, Email, Payment, Principal, identifier
 
 
@@ -27,10 +28,13 @@ def install(db: sqlite3.Connection) -> None:
 
 def put_record(db: sqlite3.Connection, org: str, record: str, content: str) -> Delete:
     # REPLACE allocates a fresh revision even if the previous record was deleted.
-    cursor = db.execute(
+    cursor = write_one(
+        db,
         "INSERT OR REPLACE INTO records(organization,record,content) VALUES (?,?,?)",
         (identifier(org), identifier(record), content),
     )
+    if cursor.lastrowid is None:
+        raise sqlite3.IntegrityError("missing record revision")
     return Delete(record, cursor.lastrowid)
 
 
@@ -39,9 +43,12 @@ def apply(db: sqlite3.Connection, actor: Principal, request_id: str, action: Act
     org = actor.organization
     match action:
         case Payment(payee, cents):
-            db.execute("INSERT INTO ledger VALUES (?,?,?,?)", (org, request_id, payee, cents))
+            write_one(
+                db, "INSERT INTO ledger VALUES (?,?,?,?)", (org, request_id, payee, cents)
+            )
         case Email(recipient, subject, body):
-            db.execute(
+            write_one(
+                db,
                 "INSERT INTO mailbox VALUES (?,?,?,?,?)",
                 (org, request_id, recipient, subject, body),
             )

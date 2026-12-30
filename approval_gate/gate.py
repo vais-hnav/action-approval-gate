@@ -9,7 +9,7 @@ from os import PathLike
 from typing import Self
 from uuid import uuid4
 
-from ._schema import SCHEMA
+from ._schema import SCHEMA, write_one
 from .actions import KINDS, Action, Principal, decode, encode, identifier
 
 type Handler = Callable[[sqlite3.Connection, Principal, str, Action], None]
@@ -30,6 +30,11 @@ class Review:
 
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
+
+
+def _handler_sql(operation: int, *_: str | None) -> int:
+    # Detecting an early COMMIT afterwards would leave a payment without its event.
+    return sqlite3.SQLITE_DENY if operation == sqlite3.SQLITE_TRANSACTION else sqlite3.SQLITE_OK
 
 
 def _identity(who: Principal) -> None:
@@ -92,7 +97,8 @@ class Gate:
             raise
 
     def _event(self, rid: str, state: str, actor: str, now: int) -> None:
-        self._db.execute(
+        write_one(
+            self._db,
             "INSERT INTO events(request_id,state,actor,at_ms) VALUES (?,?,?,?)",
             (rid, state, actor, now),
         )
@@ -100,7 +106,8 @@ class Gate:
     def _change(
         self, row: sqlite3.Row, state: str, actor: str, now: int, reviewer: str | None = None
     ) -> None:
-        self._db.execute(
+        write_one(
+            self._db,
             "UPDATE requests SET state=?,reviewer=coalesce(?,reviewer) WHERE id=?",
             (state, reviewer, row["id"]),
         )
@@ -113,13 +120,17 @@ class Gate:
             raise ValueError("invalid grant")
         with self._write():
             params = (who.organization, who.user, role, kind)
+            present = self._granted(who, role, kind)
             if allowed:
-                self._db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,?,?)", params)
+                if not present:
+                    write_one(self._db, "INSERT INTO grants VALUES (?,?,?,?)", params)
                 return
-            self._db.execute(
-                "DELETE FROM grants WHERE organization=? AND user=? AND role=? AND kind=?",
-                params,
-            )
+            if present:
+                write_one(
+                    self._db,
+                    "DELETE FROM grants WHERE organization=? AND user=? AND role=? AND kind=?",
+                    params,
+                )
             column = "requester" if role == "request" else "reviewer"
             affected = self._db.execute(
                 f"SELECT id FROM requests WHERE organization=? AND {column}=? "
@@ -130,13 +141,16 @@ class Gate:
             for row in affected:
                 self._change(row, "revoked", "system", now)
 
-    def _require(self, who: Principal, role: str, kind: str) -> None:
+    def _granted(self, who: Principal, role: str, kind: str) -> bool:
         _identity(who)
         grant = self._db.execute(
             "SELECT 1 FROM grants WHERE organization=? AND user=? AND role=? AND kind=?",
             (who.organization, who.user, role, kind),
         ).fetchone()
-        if grant is None:
+        return grant is not None
+
+    def _require(self, who: Principal, role: str, kind: str) -> None:
+        if not self._granted(who, role, kind):
             raise Blocked("not authorized")
 
     def _load(self, who: Principal, rid: str) -> sqlite3.Row:
@@ -170,7 +184,8 @@ class Gate:
                 return row["id"]
             rid = uuid4().hex
             now = self._now()
-            self._db.execute(
+            write_one(
+                self._db,
                 "INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,'pending',NULL)",
                 (rid, *identity, kind, payload, now, now + self._ttl),
             )
@@ -231,9 +246,16 @@ class Gate:
             reviewer = Principal(who.organization, row["reviewer"])
             self._require(reviewer, "review", kind)
             action = decode(row["kind"], row["payload"])
-            # Time can cross the deadline while permissions are being read.
-            now = self._now()
-            self._live(row, now)
-            self._handler(self._db, who, request_id, action)
+            self._db.set_authorizer(_handler_sql)
+            try:
+                # Time can cross the deadline while permissions are being read.
+                now = self._now()
+                self._live(row, now)
+                self._handler(self._db, who, request_id, action)
+            finally:
+                self._db.set_authorizer(None)
+            # A constraint can still trigger an implicit rollback inside the handler.
+            if not self._db.in_transaction:
+                raise sqlite3.IntegrityError("handler ended the gate transaction")
             self._change(row, "executed", who.user, now)
             return True

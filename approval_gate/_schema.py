@@ -1,3 +1,5 @@
+import sqlite3
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS grants (
     organization TEXT NOT NULL, user TEXT NOT NULL,
@@ -32,3 +34,11 @@ CREATE TABLE IF NOT EXISTS events (
     UNIQUE (request_id, state)
 );
 """
+
+
+def write_one(db: sqlite3.Connection, sql: str, values: tuple[object, ...]) -> sqlite3.Cursor:
+    """A trigger can skip a required write without raising an exception."""
+    cursor = db.execute(sql, values)
+    if cursor.rowcount != 1:
+        raise sqlite3.IntegrityError("expected exactly one row to change")
+    return cursor
