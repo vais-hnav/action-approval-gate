@@ -33,3 +33,13 @@ The first version read the clock just after acquiring the writer lock. The [timi
 The final clock sample now follows the permission lookups and action decoding. Each of those two cases produced zero calls and zero rows. The control one millisecond before expiry stayed at one call and one row. The deadline governs admission. Once admitted, a transaction can finish later.
 
 [Phase 4a](https://github.com/vais-hnav/action-approval-gate/commit/11c4d347912706b1e08815445a8a2ab0cb2d3d45) · 25 tests passed on each version. Ruff passed.
+
+## 5. Check what survived a crash
+
+A [child process](tests/test_recovery.py) exited once inside the payment handler and once just after a successful commit. On reopening each database the observer found zero and one payment respectively. Retrying each request left exactly one payment. In a separate race, an uncommitted payment remained invisible while another connection attempted withdrawal. The withdrawal lost to the admitted transaction.
+
+The [independent calculation](tests/test_histories.py) picked the first valid vote and the first effective execution or withdrawal from each input sequence. The request, events, handler calls and ledger matched after all 5,184 steps. [Seven deliberately broken variants](tests/mutations.py) each produced their expected assertion failure. One called the handler before rejecting a pending request, leaving a clean ledger after rollback. Only the call observation exposed it.
+
+[Phase 4b](https://github.com/vais-hnav/action-approval-gate/commit/1d6738831e81b6390e431b65330468de1494dc70) · 34 tests passed and seven mutations were detected on each version. Ruff flagged a long string in the negative controls. Splitting it preserved the results and cleared lint.
+
+A fresh public clone reproduced the suite counts at all five implementation commits above. Running the new timing tests against the phase 3 code also exposed an expired decision that the original gate accepted. Both runtimes failed the same three comparisons.
