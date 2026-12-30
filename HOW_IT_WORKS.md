@@ -2,9 +2,9 @@
 
 [Run the experiment](README.md#run-the-experiment) · [Original plan](PLAN.md) · [Implementation log](IMPLEMENTATION.md)
 
-Approving a tool named `pay` leaves two questions open. Which account receives the money? How many times may the worker call it? The [direct run](approval_gate/demo.py) shows both failures with one invoice. A different payee gets through, then the intended payment appears twice.
+Sam's workflow has permission to request payments. Jo has permission to review them. Neither permission answers the question the worker faces on a retry. Did the first attempt actually pay the invoice?
 
-The gate stores one proposal, gives a separate reviewer the actual fields, and executes the stored version under a write lock. In this example the worker can ask to execute a payment. Only the trusted host has the database connection that makes a payment possible.
+Suppose a worker loses the reply after paying the [demo invoice](approval_gate/demo.py). It can safely ask again with the same request ID and details. The gate finds the completed request and returns `False`. That means the payment already went through. A refusal raises `Blocked` instead.
 
 ## Follow one invoice
 
@@ -62,7 +62,7 @@ A retry key identifies a proposal within one organization and requester. The sam
 | Approved | Handler or final event write raises before commit | Transaction rolls back to approved |
 | Executed | Same authorized requester retries identical details | Returns `False` without another call |
 
-Denied, revoked and executed requests never reopen through the API. Restoring a grant does not restore an invalidated request. Expiry is a time predicate, so an expired row may still say `approved`. Its status alone cannot authorize a call. A completed retry still reports completion after the deadline if the requester remains authorized.
+Denied, revoked and executed requests never reopen through the API. Restoring a grant does not restore an invalidated request. The gate checks the clock when someone tries to use an approval. An expired row can still say `approved`, but the gate will refuse to run it. A completed retry still reports completion after the deadline if the requester remains authorized.
 
 ### Where a second worker stops
 
@@ -131,7 +131,9 @@ False
 
 Try inserting `gate.withdraw(jo, rid)` immediately after the decision. The original payment now raises `Blocked` with reason `revoked`. No handler sees it. The [withdrawal test](tests/test_gate.py) also checks the reverse order.
 
-For your own application, keep a local file between runs and open one gate per worker. Only administrative code should call `set_grant`. Expose proposal and execution to the requesting workflow under its verified identity. Deliver the ID through your own trusted review channel. Render the snapshot safely and pass it back with the authenticated reviewer's decision. The library stores requests across restarts. The demo discards its temporary database when it ends.
+In your application, open one gate per worker on the same local file. Keep the file across restarts so retries can find earlier payments. The demo uses a temporary database and discards it on exit.
+
+Keep `set_grant` in administrative code. Give the workflow only the ability to propose and execute under its verified identity. Send the request ID to a trusted review screen. Show the snapshot returned by `review` and pass that same snapshot to `decide` with the authenticated reviewer's choice.
 
 Configure a trusted handler with signature `handler(connection, requester, request_id, action)`. Use only that connection for the effect, check affected rows and raise on failure. Leave transaction control to the gate. All workers must agree on what each action and identifier mean. A handler that commits early, sends a network request or silently does nothing breaks the contract.
 
@@ -176,6 +178,22 @@ PY
 python3 -m unittest -v tests.test_timing
 ```
 
+### What if a write is skipped?
+
+A successful SQL statement can change zero rows. The [write tests](tests/test_writes.py) install a temporary trigger in a disposable database that tells SQLite to [skip one statement](https://www.sqlite.org/lang_createtrigger.html#the_raise_function). Each run starts with an approved payment. A second connection reads the result.
+
+| Skipped statement | [Before the fix](https://github.com/vais-hnav/action-approval-gate/commit/ee6dbfcf40e089a051f124d00204d55a365c600d) | Current result |
+| --- | --- | --- |
+| Insert payment | Marked executed with no payment | Still approved, zero payments |
+| Mark request executed | Paid once, request still approved | Still approved, zero payments |
+| Insert completion event | Paid once with no completion event | Still approved, zero payments |
+
+The old gate returned `True` in all three cases. Now [each required write](approval_gate/_schema.py) must change one row. If it doesn't, the gate raises `sqlite3.IntegrityError` and rolls back. After removing the trigger, the test retries twice and finds one payment and one completion event.
+
+A handler that commits early poses a different problem. Once SQLite commits the payment, the gate cannot roll it back. The gate temporarily installs a [SQLite authorizer](https://www.sqlite.org/c3ref/set_authorizer.html) to reject explicit transaction commands from the handler. It also checks that the transaction is still open when the handler returns, since a constraint violation can end it. These checks catch mistakes in trusted code. A custom handler still owns the job of checking its business writes and must leave the connection settings alone.
+
+To repeat all nine write checks, run `python3 -m unittest -v tests.test_writes`.
+
 ### What survives a crash?
 
 The [worker test](tests/test_recovery.py) uses a separate Python process and an abrupt exit without cleanup. A new SQLite connection checks integrity, the request, event history and ledger before retrying.
@@ -189,7 +207,7 @@ A handler can run again after a rollback. The invariant is at most one **committ
 
 ### Would a broken gate pass?
 
-The [history test](tests/test_histories.py) enumerates four steps from six choices. It can approve, deny, withdraw, execute, swap the payee or advance to expiry. A separate calculation looks for the first valid vote and the earliest effective disposition in each prefix. Across 1,296 sequences it compared 5,184 intermediate states with the request row, ordered events, handler calls and ledger. All agreed. Longer histories and arbitrary thread schedules remain outside that enumeration.
+The [history test](tests/test_histories.py) enumerates four steps from six choices. It can approve, deny, withdraw, execute, swap the payee or advance to expiry. After each step a separate calculation looks back through the inputs. Did the first valid vote approve or deny the request? Did a withdrawal or the deadline come before the first valid payment attempt? Across 1,296 sequences it compared 5,184 intermediate states with the request row, ordered events, handler calls and ledger. All agreed. Longer histories and arbitrary thread schedules remain outside that enumeration.
 
 [Negative controls](tests/mutations.py) change one condition in each temporary copy. Each has to produce a specific assertion failure. An exception while importing the code, a database error or a timeout fails the experiment.
 
@@ -222,4 +240,4 @@ python3 -m tests.mutations
 python3 -m approval_gate.demo
 ```
 
-For style checks with Ruff installed, run `ruff check .` and `ruff format --check .`. The [implementation log](IMPLEMENTATION.md) records the verified versions and phase results.
+For style checks with Ruff installed, run `ruff check .` and `ruff format --check .`. For a strict type check, run `mypy --strict --python-version 3.12 approval_gate` with mypy installed. The [implementation log](IMPLEMENTATION.md) records the versions used.

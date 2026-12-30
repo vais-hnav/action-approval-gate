@@ -1,12 +1,12 @@
 # Action Approval Gate
 
-Jo approves **EUR 125.00 to North Mill**. A worker tries South Mill instead. Then two workers retry the original payment at the same time. Which payments reach the ledger?
+Invoice 71 is for **EUR 125.00 to North Mill**. Jo approves it. A worker changes the payee to South Mill, then two workers retry the original payment at the same time.
 
-With direct access, all three payments went through. With the gate, only one reached North Mill. An earlier version still let a payment through if its approval expired *during* a permission check. [Moving the clock read](HOW_IT_WORKS.md#when-does-an-approval-expire) closed that gap.
+With direct access to the ledger, the workers paid out EUR 375.00. With the gate, North Mill got EUR 125.00 once. You can run both cases locally with fictional accounts.
 
 **[Run the experiment](#run-the-experiment)** · [Make the decisions](#make-the-decisions) · [Use the library](HOW_IT_WORKS.md#use-the-library) · [Check the evidence](HOW_IT_WORKS.md#check-the-evidence)
 
-This Python library lets an agent propose a payment, record deletion or email. A different authorized person reviews the exact details. The gate checks them again before handing the stored action to a local SQLite handler.
+Action Approval Gate is a Python library for workflows where a second person must approve a payment, deletion or email. The reviewer sees the exact details. When a worker asks to execute, the gate checks that the request still matches and the approval is still valid. It commits the local change and marks the approval used in one SQLite transaction.
 
 | Attempt | What the observer found |
 | --- | --- |
@@ -35,7 +35,7 @@ Delete 42     | replacement survived
 Denied email  | mailbox empty after retry
 ```
 
-The script supplies Jo's decisions and checks the resulting rows from a separate connection. It exits with an error if the observations disagree.
+The script plays Jo's part. Both runs use a fresh database and the same two-worker race. A separate connection reads the resulting rows. A wrong payee, a duplicate payment or a missing replacement makes the demo fail.
 
 ## Make the decisions
 
@@ -45,7 +45,7 @@ python3 -m approval_gate.demo --interactive
 
 Review the amount and account, the exact record revision, and the message. Type `approve` at each prompt to accept. Any other submitted line denies that request. Closing input stops the session.
 
-Try `approve`, `deny`, `approve`. The final counts should be one ledger row, one surviving record and one message. Run it again and change only the middle answer to `approve`. Now the record count drops to zero. Each run starts fresh.
+Enter `approve`, `deny`, `approve`. You should see one payment, one surviving draft and one message. Run it again and approve all three. Only the record count changes, from one to zero. In this version of the exercise nobody replaces the draft while you review it.
 
 ## Check the results
 
@@ -54,7 +54,9 @@ python3 -m unittest discover
 python3 -m tests.mutations
 ```
 
-The suite checks 1,296 four-step histories and interrupts worker processes on both sides of commit. The second command tests seven deliberately broken copies in temporary directories. [See which mistake a clean ledger can hide](HOW_IT_WORKS.md#would-a-broken-gate-pass).
+The suite checks 1,296 sequences of decisions and retries. It also stops a worker just before and just after commit. The second command runs seven deliberately broken copies of the gate in temporary directories. [One of them leaves the ledger looking exactly right](HOW_IT_WORKS.md#would-a-broken-gate-pass).
+
+Two bugs turned up only when we changed what happened partway through a transaction. An approval could [expire during a permission check](HOW_IT_WORKS.md#when-does-an-approval-expire), and SQLite could [skip a write without raising an error](HOW_IT_WORKS.md#what-if-a-write-is-skipped). The walkthrough shows how to reproduce both.
 
 ## Where it fits
 
