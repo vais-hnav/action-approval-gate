@@ -73,15 +73,18 @@ class Gate:
     def __exit__(self, *exc_info) -> None:
         self.close()
 
+    def _now(self) -> int:
+        now = self._clock()
+        if type(now) is not int or now < 0:
+            raise ValueError("expected nonnegative integer milliseconds")
+        return now
+
     @contextmanager
-    def _write(self) -> Iterator[int]:
+    def _write(self) -> Iterator[None]:
         # Take the writer lock BEFORE reading authority, request state or time.
         self._db.execute("BEGIN IMMEDIATE")
         try:
-            now = self._clock()
-            if type(now) is not int or now < 0:
-                raise ValueError("expected nonnegative integer milliseconds")
-            yield now
+            yield
             self._db.execute("COMMIT")
         except BaseException:
             if self._db.in_transaction:
@@ -108,7 +111,7 @@ class Gate:
         _identity(who)
         if role not in ("request", "review") or kind not in KINDS or type(allowed) is not bool:
             raise ValueError("invalid grant")
-        with self._write() as now:
+        with self._write():
             params = (who.organization, who.user, role, kind)
             if allowed:
                 self._db.execute("INSERT OR IGNORE INTO grants VALUES (?,?,?,?)", params)
@@ -123,6 +126,7 @@ class Gate:
                 "AND kind=? AND state IN ('pending','approved')",
                 (who.organization, who.user, kind),
             ).fetchall()
+            now = self._now()
             for row in affected:
                 self._change(row, "revoked", "system", now)
 
@@ -153,7 +157,7 @@ class Gate:
     def propose(self, who: Principal, key: str, action: Action) -> str:
         """A retry returns the original ID without extending or reopening it."""
         kind, payload = encode(action)
-        with self._write() as now:
+        with self._write():
             self._require(who, "request", kind)
             identity = who.organization, who.user, identifier(key)
             row = self._db.execute(
@@ -165,6 +169,7 @@ class Gate:
                     raise Blocked("retry key conflict")
                 return row["id"]
             rid = uuid4().hex
+            now = self._now()
             self._db.execute(
                 "INSERT INTO requests VALUES (?,?,?,?,?,?,?,?,'pending',NULL)",
                 (rid, *identity, kind, payload, now, now + self._ttl),
@@ -172,45 +177,47 @@ class Gate:
             self._event(rid, "pending", who.user, now)
             return rid
 
-    def _review(self, who: Principal, row: sqlite3.Row, now: int) -> Review:
+    def _review(self, who: Principal, row: sqlite3.Row) -> Review:
         self._require(who, "review", row["kind"])
         requester = Principal(row["organization"], row["requester"])
         if requester == who:
             raise Blocked("self-review")
         if row["state"] != "pending":
             raise Blocked("no longer pending")
-        self._live(row, now)
+        self._live(row, self._now())
         return Review(
             row["id"], requester, who, decode(row["kind"], row["payload"]), row["expires_ms"]
         )
 
     def review(self, who: Principal, request_id: str) -> Review:
         """Read a complete snapshot. Release the lock while the human considers it."""
-        with self._write() as now:
-            return self._review(who, self._load(who, request_id), now)
+        with self._write():
+            return self._review(who, self._load(who, request_id))
 
     def decide(self, who: Principal, seen: Review, *, approve: bool) -> None:
         if type(approve) is not bool or type(seen) is not Review:
             raise ValueError("explicit review and boolean required")
-        with self._write() as now:
+        with self._write():
             row = self._load(who, seen.request_id)
-            current = self._review(who, row, now)
+            current = self._review(who, row)
             if current != seen or encode(seen.action) != (row["kind"], row["payload"]):
                 raise Blocked("review mismatch")
+            now = self._now()
+            self._live(row, now)
             self._change(row, "approved" if approve else "denied", who.user, now, who.user)
 
     def withdraw(self, who: Principal, request_id: str) -> None:
         """The reviewer can withdraw their approval up to execution."""
-        with self._write() as now:
+        with self._write():
             row = self._load(who, request_id)
             if row["reviewer"] != who.user or row["state"] != "approved":
                 raise Blocked("no approval to withdraw")
-            self._change(row, "revoked", who.user, now)
+            self._change(row, "revoked", who.user, self._now())
 
     def execute(self, who: Principal, request_id: str, expected: Action) -> bool:
         """True for a new commit, False for a matching completed retry. Otherwise raise."""
         kind, payload = encode(expected)
-        with self._write() as now:
+        with self._write():
             row = self._load(who, request_id)
             if row["requester"] != who.user:
                 raise Blocked("not authorized")
@@ -221,10 +228,12 @@ class Gate:
                 return False
             if row["state"] != "approved":
                 raise Blocked(row["state"])
-            self._live(row, now)
             reviewer = Principal(who.organization, row["reviewer"])
             self._require(reviewer, "review", kind)
             action = decode(row["kind"], row["payload"])
+            # Time can cross the deadline while permissions are being read.
+            now = self._now()
+            self._live(row, now)
             self._handler(self._db, who, request_id, action)
             self._change(row, "executed", who.user, now)
             return True

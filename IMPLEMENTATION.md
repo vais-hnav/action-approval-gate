@@ -17,3 +17,11 @@ The [gate](approval_gate/gate.py) takes a SQLite writer lock before checking the
 A separate [failure test](tests/test_gate.py) stopped the final event insert after the handler had written a payment. The payment disappeared on rollback, the request remained approved, and a retry committed one payment. This is why the handler must keep every change in the supplied transaction.
 
 [Phase 2](https://github.com/vais-hnav/action-approval-gate/commit/a75eb3b874d98c354171d3405516a321ceb08908) · 17 tests passed on each version. Ruff lint and formatting passed.
+
+## 3. Let Jo decide
+
+The [terminal demo](approval_gate/demo.py) compares the ledger after the same three attempts with and without review. Two workers retry the approved payment. The gated ledger held only the North Mill row. A signed invoice replaced a draft before deletion and survived. Two attempts to execute the denied message left the mailbox empty.
+
+In the interactive run, approving the payment and message while denying deletion left one row in each of the three tables. Closing input at the first prompt stopped before any decision.
+
+[Phase 3](https://github.com/vais-hnav/action-approval-gate/commit/ae7c1b1575d5d9f9cccc97e7a6b7105d3eeabea1) · 22 tests passed on each version. Ruff and the wheel build passed.
